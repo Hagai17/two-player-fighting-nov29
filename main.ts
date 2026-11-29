@@ -1,18 +1,19 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// Flintfall — Ember Duel, a two-player fighting game, handed in for make.fun (Node 22, standard
+// library only). The game is this directory's game/ folder: plain static files a desktop browser
+// loads offline — game/index.html and its ES modules under game/src/, no library and no network
+// request. Two fighters, Koda and Vesper, duel on a floating ember arena: light and heavy strikes,
+// blocks, dashes and meter-fed special moves, best-of rounds, and a KO screen when a health bar
+// empties — two players on one keyboard, or one player against the AI. This program hands the game
+// in: it first checks that game/, shots.json and screenshots/ agree with each other, then copies
+// game/ and screenshots/ from beside this file to /output and writes /output/dossier.json, the
+// summary the judge reads, with the vendored make.fun library, and prints a short summary of what
+// was handed in.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,18 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+// Pre-flight, before anything is copied: Flintfall is handed in from three pieces that must agree —
+// game/index.html (the page the browser opens), the scenes named in shots.json, and a screenshot file
+// for each of those scenes. Catch a mismatch here so a renamed screenshot, or a scene added to
+// shots.json without its image, fails loudly in this local run instead of handing in an entry whose
+// shots do not match its screenshots.
+const problems = preflightProblems(here);
+if (problems.length > 0) {
+  for (const problem of problems) console.error(`main.ts: cannot hand in Flintfall: ${problem}`);
+  process.exitCode = 1;
+  process.exit();
+}
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
@@ -49,6 +62,80 @@ try {
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+
+// The hand-in in numbers, printed once dossier.json is on disk (a refused dossier set the exit code
+// above instead, and there is nothing to summarise).
+if (process.exitCode !== 1) console.log(handInSummary(out));
+
+// ---- Flintfall hand-in checks and summary ----
+
+/**
+ * What would stop Flintfall from being handed in whole, checked in `dir` (the folder beside main.ts)
+ * before anything is copied: game/index.html must be there, shots.json must parse as a list of
+ * scenes, and every scene it names must have its screenshot file in screenshots/. Returns one line
+ * per problem, empty when the entry is complete.
+ */
+function preflightProblems(dir: string): string[] {
+  const problems: string[] = [];
+  if (!existsSync(join(dir, 'game', 'index.html'))) {
+    problems.push('game/index.html is missing (the page a browser opens, at the root of game/)');
+  }
+  let scenes: unknown;
+  try {
+    scenes = JSON.parse(readFileSync(join(dir, 'shots.json'), 'utf8'));
+  } catch {
+    problems.push('shots.json cannot be read or is not valid JSON');
+    return problems;
+  }
+  if (!Array.isArray(scenes)) {
+    problems.push('shots.json is not a list of scenes');
+    return problems;
+  }
+  for (const scene of scenes as { name?: unknown }[]) {
+    if (typeof scene?.name !== 'string' || scene.name === '') {
+      problems.push('shots.json names a scene with no screenshot file name');
+      continue;
+    }
+    if (!existsSync(join(dir, 'screenshots', scene.name))) {
+      problems.push(`shots.json names ${scene.name} but screenshots/${scene.name} is not there`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * The hand-in in numbers, read back from `dir` (the output folder) after dossier.json is written:
+ * how many files game/ came to and their total size, the screenshots in the order the judge sees
+ * them (name order, the first the cover), and dossier.json's own size in bytes.
+ */
+function handInSummary(dir: string): string {
+  const n = (v: number): string => v.toLocaleString('en-US');
+  let gameFiles = 0;
+  let gameBytes = 0;
+  const stack = [join(dir, 'game')];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) stack.push(path);
+      else if (entry.isFile()) {
+        gameFiles++;
+        gameBytes += lstatSync(path).size;
+      }
+    }
+  }
+  const shots = readdirSync(join(dir, 'screenshots'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
+    .map((entry) => entry.name)
+    .sort();
+  const dossierBytes = lstatSync(join(dir, 'dossier.json')).size;
+  return [
+    'Flintfall — Ember Duel handed in:',
+    `  game/: ${n(gameFiles)} files, ${n(gameBytes)} bytes`,
+    `  screenshots/: ${shots.length > 0 ? shots.join(', ') : '(none)'}`,
+    `  dossier.json: ${n(dossierBytes)} bytes`,
+  ].join('\n');
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
